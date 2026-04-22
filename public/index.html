@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>TVs Clan Tracker</title>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      background: #020617;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    header {
+      padding: 15px 20px;
+      background: #0f172a;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #111827;
+      gap: 20px;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .header-logo {
+      width: 42px;
+      height: 42px;
+      object-fit: contain;
+      border-radius: 8px;
+      background: #111827;
+      padding: 4px;
+    }
+
+    .header-title {
+      font-size: 20px;
+      font-weight: bold;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .nav-btn {
+      color: white;
+      text-decoration: none;
+      padding: 8px 12px;
+      background: #1e293b;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      transition: 0.2s;
+    }
+
+    .nav-btn:hover {
+      background: #334155;
+    }
+
+    #points {
+      font-weight: bold;
+      color: #38bdf8;
+    }
+
+    .container {
+      padding: 20px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #07111f;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    td, th {
+      padding: 10px;
+      border-bottom: 1px solid #111827;
+      text-align: left;
+    }
+
+    thead {
+      background: #111827;
+    }
+
+    tr:hover {
+      background: #0f172a;
+      cursor: pointer;
+    }
+
+    .ppm {
+      color: #22c55e;
+      font-weight: bold;
+    }
+
+    .pph {
+      color: #38bdf8;
+      font-weight: bold;
+    }
+
+    .panel {
+      position: fixed;
+      top: 0;
+      right: -520px;
+      width: 500px;
+      height: 100%;
+      background: #020617;
+      border-left: 1px solid #111827;
+      transition: right 0.25s ease;
+      padding: 20px;
+      overflow-y: auto;
+      box-sizing: border-box;
+      z-index: 999;
+    }
+
+    .panel.open {
+      right: 0;
+    }
+
+    .close {
+      cursor: pointer;
+      color: #f87171;
+      margin-bottom: 12px;
+      font-weight: bold;
+    }
+
+    #stats p {
+      margin: 8px 0;
+    }
+
+    .muted {
+      color: #94a3b8;
+      font-size: 14px;
+    }
+  </style>
+</head>
+
+<body>
+
+<header>
+  <div class="header-left">
+    <img src="/logo.png" alt="TVs Logo" class="header-logo">
+    <div class="header-title">🚀 TVs Clan Tracker</div>
+  </div>
+
+  <div class="header-right">
+    <div id="points">Points: -</div>
+    <a href="/clan-race.html" class="nav-btn">Clan Race</a>
+  </div>
+</header>
+
+<div class="container">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Player</th>
+        <th>Points</th>
+        <th>PPM</th>
+        <th>PPH</th>
+      </tr>
+    </thead>
+    <tbody id="board"></tbody>
+  </table>
+</div>
+
+<div id="panel" class="panel">
+  <div class="close" onclick="closePanel()">✖ Close</div>
+  <h2 id="playerName"></h2>
+  <div class="muted" id="playerBattle"></div>
+  <canvas id="chart"></canvas>
+  <div id="stats"></div>
+</div>
+
+<script>
+const socket = io();
+let chart = null;
+
+function num(value) {
+  return Number(value || 0);
+}
+
+function fmt(value) {
+  return num(value).toLocaleString();
+}
+
+function renderBoard(members) {
+  const table = document.getElementById("board");
+  table.innerHTML = "";
+
+  members
+    .slice()
+    .sort((a, b) => num(b.points) - num(a.points))
+    .forEach((m, i) => {
+      const row = document.createElement("tr");
+      row.onclick = () => openPlayer(m);
+
+      row.innerHTML = `
+        <td>${i + 1}</td>
+        <td>${m.username || "Unknown"}</td>
+        <td>${fmt(m.points)}</td>
+        <td class="ppm">${num(m.ppm).toFixed(2)}</td>
+        <td class="pph">${num(m.pph).toFixed(2)}</td>
+      `;
+
+      table.appendChild(row);
+    });
+}
+
+function updateClanHeader(clan) {
+  document.getElementById("points").innerText =
+    "Points: " + fmt(clan.points);
+}
+
+async function loadInitialData() {
+  try {
+    const [clanRes, boardRes] = await Promise.all([
+      fetch("/api/clan"),
+      fetch("/api/leaderboard")
+    ]);
+
+    const clan = await clanRes.json();
+    const leaderboard = await boardRes.json();
+
+    updateClanHeader(clan || {});
+    renderBoard(leaderboard || []);
+  } catch (err) {
+    console.error("Initial load failed:", err);
+  }
+}
+
+socket.on("update", (data) => {
+  const members = data.members || [];
+  const clan = data.clan || {};
+
+  updateClanHeader(clan);
+  renderBoard(members);
+});
+
+async function openPlayer(player) {
+  document.getElementById("panel").classList.add("open");
+  document.getElementById("playerName").innerText = player.username || "Unknown";
+  document.getElementById("playerBattle").innerText =
+    player.battle_key ? `Battle: ${player.battle_key}` : "";
+
+  try {
+    const res = await fetch(`/api/history/${player.user_id}`);
+    const history = await res.json();
+
+    const labels = history.map(h =>
+      new Date(h.created_at).toLocaleTimeString()
+    );
+
+    const dataPoints = history.map(h => num(h.points));
+
+    if (chart) {
+      chart.destroy();
+    }
+
+    const ctx = document.getElementById("chart");
+
+    chart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [{
+          label: "Points",
+          data: dataPoints,
+          borderColor: "#38bdf8",
+          fill: false,
+          tension: 0.2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: {
+          legend: {
+            labels: {
+              color: "white"
+            }
+          }
+        },
+        scales: {
+          x: {
+            ticks: {
+              color: "white"
+            },
+            grid: {
+              color: "#1e293b"
+            }
+          },
+          y: {
+            ticks: {
+              color: "white"
+            },
+            grid: {
+              color: "#1e293b"
+            }
+          }
+        }
+      }
+    });
+
+    const latest = history[history.length - 1] || {};
+
+    document.getElementById("stats").innerHTML = `
+      <p>Points: ${fmt(latest.points)}</p>
+      <p>PPM: ${num(latest.ppm).toFixed(2)}</p>
+      <p>PPH: ${num(latest.pph).toFixed(2)}</p>
+      <p>Battle: ${latest.battle_key || "-"}</p>
+    `;
+  } catch (err) {
+    console.error("Failed to open player panel:", err);
+    document.getElementById("stats").innerHTML = `
+      <p>Could not load player history.</p>
+    `;
+  }
+}
+
+function closePanel() {
+  document.getElementById("panel").classList.remove("open");
+}
+
+loadInitialData();
+</script>
+
+</body>
+</html>
